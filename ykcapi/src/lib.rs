@@ -81,14 +81,6 @@ pub extern "C" fn __ykrt_control_point(
     smapidx: StackMapIdx,
 ) {
     std::arch::naked_asm!(
-        // Fast-path check: Is location null?
-        "mov rax, [rsi]", // location is passed in rsi
-        "test rax, rax",  // Check if null
-        "jnz .slow_path", // If NOT null, jump to slow path
-        // Fast-path return (null location)
-        "ret",
-        // Slow path: proceed with full control point logic
-        ".slow_path:",
         // Store the return pointer and callee saved registers. This needs to match
         // SIZE_CONTROL_POINT_SAVE_AREA.
         "push rbx",

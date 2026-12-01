@@ -123,6 +123,8 @@ handle_arg() {
 
             # Use direct calls (bypassing PLT) for yk patchpoint functions.
             OUTPUT="${OUTPUT} -Wl,--mllvm=--yk-patchpoint-direct-functions-call"
+            # Put checks for YkLocation==null outside of the control point.
+            OUTPUT="${OUTPUT} -Wl,--mllvm=--yk-controlpoint-null-opt"
             # Disable backend optimisations that Yk can't handle by adding the
             # `optnone` attribute onto every traceable function after
             # high-level IR optimisations have finished.
