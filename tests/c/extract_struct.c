@@ -21,10 +21,10 @@
 //     --- Begin hir ---
 //     ...
 //     %{{a}}: i8 = load %{{ptr}}
-//     store %{{a}}, %{{s1}}
-//     %{{s1b}}: ptr = ptradd %{{s1}}, 8
 //     %{{padd}}: ptr = ptradd %{{ptr}}, 8
 //     %{{b}}: i64 = load %{{padd}}
+//     store %{{a}}, %{{s1}}
+//     %{{s1b}}: ptr = ptradd %{{s1}}, 8
 //     store %{{b}}, %{{s1b}}
 //     ...
 //     %{{a_ext}}: i32 = zext %{{a}}

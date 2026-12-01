@@ -99,6 +99,9 @@ handle_arg() {
             # Emit stackmaps used for JIT deoptimisation.
             OUTPUT="${OUTPUT} -Wl,--mllvm=--yk-insert-stackmaps"
 
+            # Hoist extractvalues so that stackmaps don't track aggregates.
+            OUTPUT="${OUTPUT} -Wl,--mllvm=--yk-hoist-extractvalues"
+
             # Split blocks after function calls.
             OUTPUT="${OUTPUT} -Wl,--mllvm=--yk-split-blocks-after-calls"
 
