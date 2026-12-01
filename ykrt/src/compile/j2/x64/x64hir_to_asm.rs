@@ -4221,11 +4221,8 @@ impl HirToAsmBackend for X64HirToAsm<'_> {
                         tgtr.to_reg64(),
                         0xFFE0000000000000_u64,
                     ));
-                    self.asm.push_inst(IcedInst::with2(
-                        Code::Shl_rm64_imm8,
-                        tmpr.to_reg64(),
-                        1u32,
-                    ));
+                    self.asm
+                        .push_inst(IcedInst::with2(Code::Shl_rm64_imm8, tmpr.to_reg64(), 1u32));
                     self.asm.push_inst(IcedInst::with2(
                         Code::Movq_rm64_xmm,
                         tmpr.to_reg64(),
