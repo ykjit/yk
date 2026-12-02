@@ -1146,22 +1146,15 @@ impl MT {
         parent_ctr: Arc<dyn CompiledTrace>,
         gid: GuardId,
     ) -> TransitionGuardFailure {
-        let start_side_tracing = {
-            let retirement = self.code_retirement.lock();
-            !retirement.retired_trace_ids.contains(&parent_ctr.ctrid())
-                && parent_ctr.guard(gid).inc_failed(self)
-        };
-        if start_side_tracing {
-            if let Some(hl) = parent_ctr.hl().upgrade() {
-                // This thread should not be tracing anything.
-                debug_assert!(!MTThread::is_tracing());
-                TransitionGuardFailure::StartSideTracing(hl, self.next_trace_id())
-            } else {
-                // The parent [HotLocation] has been garbage collected.
-                TransitionGuardFailure::NoAction
-            }
+        // We check that the parent_ctr is alive before trying to start side-tracing: it might have
+        // been retired, yet still executing.
+        if let Some(hl) = parent_ctr.hl().upgrade()
+            && parent_ctr.guard(gid).inc_failed(self)
+        {
+            // This thread should not be tracing anything.
+            debug_assert!(!MTThread::is_tracing());
+            TransitionGuardFailure::StartSideTracing(hl, self.next_trace_id())
         } else {
-            // We're side-tracing
             TransitionGuardFailure::NoAction
         }
     }
