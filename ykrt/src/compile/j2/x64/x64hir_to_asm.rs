@@ -4205,6 +4205,33 @@ impl HirToAsmBackend for X64HirToAsm<'_> {
                 Ty::Float => todo!(),
                 _ => unreachable!(),
             }
+        } else if *test == 0b1000000100 {
+            // `isinf` check if the `val` is positive or negative infinity.
+            match b.inst_ty(self.m, *val) {
+                Ty::Double => {
+                    self.asm
+                        .push_inst(IcedInst::with1(Code::Sete_rm8, tgtr.to_reg8()));
+                    self.asm.push_inst(IcedInst::with2(
+                        Code::Cmp_rm64_r64,
+                        tmpr.to_reg64(),
+                        tgtr.to_reg64(),
+                    ));
+                    self.asm.push_inst(IcedInst::with2(
+                        Code::Mov_r64_imm64,
+                        tgtr.to_reg64(),
+                        0xFFE0000000000000_u64,
+                    ));
+                    self.asm
+                        .push_inst(IcedInst::with2(Code::Shl_rm64_imm8, tmpr.to_reg64(), 1u32));
+                    self.asm.push_inst(IcedInst::with2(
+                        Code::Movq_rm64_xmm,
+                        tmpr.to_reg64(),
+                        srcr.to_xmm(),
+                    ));
+                }
+                Ty::Float => todo!(),
+                _ => unreachable!(),
+            }
         } else {
             todo!("0b{test:b}");
         }
@@ -9203,6 +9230,27 @@ mod test {
               mov r.64.out, 0x7FEFFFFFFFFFFFFE
               cmp r.64.tmp, r.64.out
               seta r.8.out
+              ; blackbox %1
+              ; term [%0]
+            "],
+        );
+
+        // isinf
+        codegen_and_test(
+            r#"
+              %0: double  = arg [reg ("xmm0", undefined)]
+              %1: i1 = fpclass %0, 516
+              blackbox %1
+              term [%0]
+            "#,
+            &["
+              ...
+              ; %1: i1 = fpclass %0, 0b1000000100
+              movq r.64.tmp, xmm0
+              shl r.64.tmp, 1
+              mov r.64.out, 0xFFE0000000000000
+              cmp r.64.tmp, r.64.out
+              sete r.8.out
               ; blackbox %1
               ; term [%0]
             "],
