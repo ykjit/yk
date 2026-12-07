@@ -32,6 +32,7 @@ pub(super) struct J2CompiledTrace<Reg: RegT> {
     codebuf: ExeCodeBuf,
     pub guards: TypedVec<CompiledGuardIdx, J2CompiledGuard>,
     pub trace_start: J2TraceStart<Reg>,
+    pub trace_end: J2TraceEnd,
     code_ids: Vec<CodeId>,
     /// The name used for this trace as linker symbol.
     symbol_name: String,
@@ -39,7 +40,7 @@ pub(super) struct J2CompiledTrace<Reg: RegT> {
     executing: AtomicU32,
 }
 
-impl<Reg: RegT> J2CompiledTrace<Reg> {
+impl<Reg: RegT + 'static> J2CompiledTrace<Reg> {
     pub(super) fn new(
         mt: Arc<MT>,
         m: &Mod<Reg>,
@@ -65,6 +66,17 @@ impl<Reg: RegT> J2CompiledTrace<Reg> {
         let symbol_name =
             Self::get_trace_name(m.trid, &trace_start, &m.trace_end, src_ctr, tgt_ctr);
 
+        let trace_end = match &m.trace_end {
+            TraceEnd::Call { .. } => J2TraceEnd::Call,
+            TraceEnd::Coupler { tgt_ctr, .. } => J2TraceEnd::Coupler(tgt_ctr.ctrid()),
+            TraceEnd::Loop { .. } => J2TraceEnd::Loop,
+            TraceEnd::Return { .. } => J2TraceEnd::Return,
+            #[cfg(test)]
+            TraceEnd::Test { .. } => todo!(),
+            #[cfg(test)]
+            TraceEnd::TestPeel { .. } => todo!(),
+        };
+
         // Preserve each original deopt target before any side-trace patches it.
         //
         // FIXME: Reading from the code buffer is horendous, but the way we structure
@@ -87,6 +99,7 @@ impl<Reg: RegT> J2CompiledTrace<Reg> {
             codebuf,
             guards,
             trace_start,
+            trace_end,
             symbol_name,
             vlocs,
             executing: AtomicU32::new(0),
@@ -297,6 +310,15 @@ pub(super) enum J2TraceStart<Reg: RegT> {
     Guard {
         stack_off: u32,
     },
+}
+
+/// Where did this J2 compiled trace end?
+#[derive(Debug)]
+pub(super) enum J2TraceEnd {
+    Call,
+    Coupler(TraceId),
+    Loop,
+    Return,
 }
 
 #[derive(Debug)]
