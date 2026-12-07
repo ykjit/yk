@@ -157,6 +157,9 @@ pub(crate) trait CompiledTrace: fmt::Debug + Send + Sync {
     /// should be set to deoptimise.
     fn set_guard_to_deopt(&self, gid: GuardId, tid: TraceId);
 
+    /// If this trace ends in a jump to another trace, return that trace's [TraceId].
+    fn coupler_target(&self) -> Option<TraceId>;
+
     /// Return a unique name for the trace that can be used for (e.g.) a symbol name.
     fn name(&self) -> String;
 
@@ -236,6 +239,10 @@ mod compiled_trace_testing {
             todo!()
         }
 
+        fn coupler_target(&self) -> Option<TraceId> {
+            todo!();
+        }
+
         fn set_guard_to_deopt(&self, _gid: GuardId, _tid: TraceId) {
             panic!()
         }
@@ -304,6 +311,10 @@ mod compiled_trace_testing {
 
         fn code_ids(&self) -> &[CodeId] {
             todo!()
+        }
+
+        fn coupler_target(&self) -> Option<TraceId> {
+            todo!();
         }
 
         fn set_guard_to_deopt(&self, _gid: GuardId, _tid: TraceId) {

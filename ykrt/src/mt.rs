@@ -383,6 +383,7 @@ impl MT {
                         TraceStart::ControlPoint { hl } => {
                             mt.compiled_traces.lock().insert(ctrid, Arc::clone(&ctr));
                             let mut hl = hl.lock();
+                            retirement.register_trace(&ctr, &trace_start);
                             assert_matches!(hl.kind, HotLocationKind::Compiling(id) if id == ctrid);
                             hl.kind = HotLocationKind::Compiled(ctr);
                             drop(hl);
@@ -399,7 +400,7 @@ impl MT {
                             {
                                 parent_ctr.guard(*gid).retired_early();
                             } else {
-                                retirement.register_side_trace(&ctr, parent_ctr, *gid);
+                                retirement.register_trace(&ctr, &trace_start);
                                 mt.compiled_traces.lock().insert(ctrid, Arc::clone(&ctr));
                                 parent_ctr.guard(*gid).set_ctr(ctr, parent_ctr, *gid);
                             }
@@ -1797,47 +1798,79 @@ pub(crate) enum TransitionGuardFailure {
 #[derive(Default)]
 struct CodeRetirement {
     /// A map from a [CodeId] to all the traces that reference it.
-    cases: HashMap<CodeId, HashSet<TraceId>>,
+    traces_referencing_codeids: HashMap<CodeId, HashSet<TraceId>>,
     /// A map from child -> parent, recording which guards in which parent traces will
     /// need to be reset to deopt if the child is retired.
-    incoming: HashMap<TraceId, Vec<(TraceId, GuardId)>>,
+    incoming_guards: HashMap<TraceId, Vec<(TraceId, GuardId)>>,
+    /// A map from coupler target -> coupler jumpers (i.e. the latter jump at their end to the
+    /// start of the former).
+    incoming_couplers: HashMap<TraceId, HashSet<TraceId>>,
     /// Which [CodeId]s have been retired?
     retired_code_ids: HashSet<CodeId>,
-    /// Side traces retired or rejected at publication.
+    /// Which [TraceId]s have been retired or were aborted during compilation?
     retired_trace_ids: HashSet<TraceId>,
 }
 
 impl CodeRetirement {
     fn retire_code_id(&mut self, mt: &Arc<MT>, cid: CodeId) {
-        if self.retired_code_ids.insert(cid)
-            && let Some(cases) = self.cases.get(&cid)
-        {
-            for &trid in cases {
-                if !self.retired_trace_ids.insert(trid) {
-                    continue;
+        if !self.retired_code_ids.insert(cid) {
+            return;
+        }
+        let Some(todo) = self.traces_referencing_codeids.remove(&cid) else {
+            return;
+        };
+        let mut todo = todo.into_iter().collect::<Vec<_>>();
+        while let Some(trid) = todo.pop() {
+            if !self.retired_trace_ids.insert(trid) {
+                continue;
+            }
+
+            if let Some(guards) = self.incoming_guards.get(&trid) {
+                for (parent_id, gid) in guards {
+                    mt.compiled_trace(*parent_id).set_guard_to_deopt(*gid, trid);
                 }
-                for (parent_id, gid) in self.incoming.get(&trid).into_iter().flatten() {
-                    let parent = mt.compiled_trace(*parent_id);
-                    parent.set_guard_to_deopt(*gid, trid);
+            } else if let Some(hl) = mt.compiled_trace(trid).hl().upgrade() {
+                let mut hl = hl.lock();
+                if let HotLocationKind::Compiled(ctr) = &hl.kind
+                    && ctr.ctrid() == trid
+                {
+                    hl.kind = HotLocationKind::Counting(0);
+                    hl.tracecompilation_errors = 0;
                 }
+            }
+
+            for x in self.incoming_couplers.get(&trid).into_iter().flatten() {
+                todo.push(*x);
             }
         }
     }
 
-    fn register_side_trace(
-        &mut self,
-        ctr: &Arc<dyn CompiledTrace>,
-        parent_ctr: &Arc<dyn CompiledTrace>,
-        gid: GuardId,
-    ) {
+    fn register_trace(&mut self, ctr: &Arc<dyn CompiledTrace>, trace_start: &TraceStart) {
         let ctrid = ctr.ctrid();
         for owner in ctr.code_ids() {
-            self.cases.entry(*owner).or_default().insert(ctrid);
+            self.traces_referencing_codeids
+                .entry(*owner)
+                .or_default()
+                .insert(ctrid);
         }
-        self.incoming
-            .entry(ctrid)
-            .or_default()
-            .push((parent_ctr.ctrid(), gid));
+        match trace_start {
+            TraceStart::ControlPoint { .. } => (),
+            TraceStart::Guard {
+                parent_ctr, gid, ..
+            } => {
+                self.incoming_guards
+                    .entry(ctrid)
+                    .or_default()
+                    .push((parent_ctr.ctrid(), *gid));
+            }
+        }
+
+        if let Some(coupler_trid) = ctr.coupler_target() {
+            self.incoming_couplers
+                .entry(coupler_trid)
+                .or_default()
+                .insert(ctrid);
+        }
     }
 }
 
