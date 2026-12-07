@@ -399,7 +399,7 @@ impl MT {
                             {
                                 parent_ctr.guard(*gid).retired_early();
                             } else {
-                                retirement.register_side_trace(&ctr, parent_ctr, *gid);
+                                retirement.register_trace(&ctr, &trace_start);
                                 mt.compiled_traces.lock().insert(ctrid, Arc::clone(&ctr));
                                 parent_ctr.guard(*gid).set_ctr(ctr, parent_ctr, *gid);
                             }
@@ -1803,7 +1803,7 @@ struct CodeRetirement {
     incoming: HashMap<TraceId, Vec<(TraceId, GuardId)>>,
     /// Which [CodeId]s have been retired?
     retired_code_ids: HashSet<CodeId>,
-    /// Side traces retired or rejected at publication.
+    /// Which [TraceId]s have been retired or were aborted during compilation?
     retired_trace_ids: HashSet<TraceId>,
 }
 
@@ -1824,20 +1824,24 @@ impl CodeRetirement {
         }
     }
 
-    fn register_side_trace(
-        &mut self,
-        ctr: &Arc<dyn CompiledTrace>,
-        parent_ctr: &Arc<dyn CompiledTrace>,
-        gid: GuardId,
-    ) {
-        let ctrid = ctr.ctrid();
-        for owner in ctr.code_ids() {
-            self.cases.entry(*owner).or_default().insert(ctrid);
+    fn register_trace(&mut self, ctr: &Arc<dyn CompiledTrace>, trace_start: &TraceStart) {
+        match trace_start {
+            TraceStart::ControlPoint { hl: _ } => todo!(),
+            TraceStart::Guard {
+                hl,
+                parent_ctr,
+                gid,
+            } => {
+                let ctrid = ctr.ctrid();
+                for owner in ctr.code_ids() {
+                    self.cases.entry(*owner).or_default().insert(ctrid);
+                }
+                self.incoming
+                    .entry(ctrid)
+                    .or_default()
+                    .push((parent_ctr.ctrid(), *gid));
+            }
         }
-        self.incoming
-            .entry(ctrid)
-            .or_default()
-            .push((parent_ctr.ctrid(), gid));
     }
 }
 
