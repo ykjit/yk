@@ -267,6 +267,13 @@ impl<Reg: RegT + 'static> CompiledTrace for J2CompiledTrace<Reg> {
         &self.code_ids
     }
 
+    fn coupler_target(&self) -> Option<TraceId> {
+        match self.trace_end {
+            J2TraceEnd::Call | J2TraceEnd::Loop | J2TraceEnd::Return => None,
+            J2TraceEnd::Coupler(trid) => Some(trid),
+        }
+    }
+
     fn name(&self) -> String {
         self.symbol_name.clone()
     }
