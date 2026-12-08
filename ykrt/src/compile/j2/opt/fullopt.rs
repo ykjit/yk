@@ -434,14 +434,10 @@ impl OptT for FullOpt {
             }
         }
 
-        // For each terminal exit variable in the entry block, create an arg/const in the peel
-        // block.
-        let mut map = typed_vec![InstIdx::MAX; entry.insts.len_usize()];
+        let mut entry_term_map = typed_vec![InstIdx::MAX; entry.insts.len_usize()];
         for entry_iidx in entry.term_vars() {
             let peel_iidx = self.inner.insts.len();
-            // FIXME: The next line won't work when we do loop-invariant code motion.
-            map[peel_iidx] = peel_iidx;
-            map[*entry_iidx] = peel_iidx;
+            entry_term_map[*entry_iidx] = peel_iidx;
             match entry.inst(*entry_iidx) {
                 Inst::Const(x) => {
                     self.inner.insts.push(InstEquiv {
@@ -469,7 +465,7 @@ impl OptT for FullOpt {
             inner: &mut popt_inner,
         };
         for pass in &mut self.passes {
-            pass.prepare_for_peel(&mut popt, &entry, &map);
+            pass.prepare_for_peel(&mut popt, &entry, &entry_term_map);
         }
         assert!(popt_inner.gextra.is_none());
         assert!(popt_inner.new_equivs.is_empty());
@@ -478,6 +474,12 @@ impl OptT for FullOpt {
         }
 
         // Feed each instruction from `entry` (except the arguments!) into the peel.
+        let mut peel_map: TypedVec<_, _> = entry
+            .term_vars()
+            .iter()
+            .map(|v| entry_term_map[*v])
+            .collect();
+        peel_map.resize(entry.insts.len(), InstIdx::MAX);
         for iidx in (entry.term_vars().len()..entry.insts_len()).map(InstIdx::from_raw_index) {
             if !is_used[iidx.to_raw_index()] {
                 continue;
@@ -487,7 +489,7 @@ impl OptT for FullOpt {
                 if let Inst::Const(Const {
                     kind: ConstKind::Int(y),
                     ..
-                }) = self.inst(self.equiv_iidx(map[x.cond]))
+                }) = self.inst(self.equiv_iidx(peel_map[x.cond]))
                 {
                     let v = y.to_zero_ext_u8().unwrap();
                     if (x.expect && v == 0) || (!x.expect && v == 1) {
@@ -505,19 +507,19 @@ impl OptT for FullOpt {
                     deopt_vars: old_gextra
                         .deopt_vars
                         .iter()
-                        .map(|x| map[*x])
+                        .map(|x| peel_map[*x])
                         .collect::<Vec<_>>(),
                     deopt_frames: old_gextra.deopt_frames.clone(),
                 };
-                x.cond = map[x.cond];
+                x.cond = peel_map[x.cond];
                 x.geidx = GuardExtraIdx::MAX;
                 self.feed_guard(x, gextra)?;
             } else if inst.tyidx(&*self) == self.inner.tyidx_void {
-                inst.rewrite_iidxs(&mut *self, |x| map[x]);
+                inst.rewrite_iidxs(&mut *self, |x| peel_map[x]);
                 self.feed_void(inst)?;
             } else {
-                inst.rewrite_iidxs(&mut *self, |x| map[x]);
-                map[iidx] = self.feed(inst)?;
+                inst.rewrite_iidxs(&mut *self, |x| peel_map[x]);
+                peel_map[iidx] = self.feed(inst)?;
             }
         }
 
@@ -680,8 +682,8 @@ pub(super) trait PassT {
     fn equiv_committed(&mut self, equiv1: InstIdx, equiv2: InstIdx);
 
     /// Prepare for peeling on `entry`: the pass can copy information across from the first
-    /// iteration to the peel. `map` contains a map from instruction indices so far known in the
-    /// peel to the instruction index in the first iteration.
+    /// iteration to the peel. `map` contains a map from instructions in the entry block to their
+    /// peeled argument.
     fn prepare_for_peel(
         &mut self,
         opt: &mut PassOpt,
@@ -1334,6 +1336,53 @@ pub(in crate::compile::j2) mod test {
           guard true, %2, []
           %{{5}}: i8 = 1
           term [%{{5}}]
+        ",
+        );
+
+        // Peeling mustn't muddle arguments across the peel.
+        full_opt_test(
+            "
+          %0: ptr = arg [reg]
+          %1: ptr = arg [reg]
+          term [%1, %0]
+            ",
+            "
+          %0: ptr = arg
+          %1: ptr = arg
+          term [%1, %0]
+          ; peel
+          %0: ptr = arg
+          %1: ptr = arg
+          term [%1, %0]
+        ",
+        );
+
+        full_opt_test(
+            "
+          %0: ptr = arg [reg]
+          %1: i8 = load %0
+          blackbox %1
+          %3: i8 = 42
+          store %3, %0
+          %5: ptr = ptradd %0, 1
+          term [%5]
+            ",
+            "
+          %0: ptr = arg
+          %1: i8 = load %0
+          blackbox %1
+          %3: i8 = 42
+          store %3, %0
+          %5: ptr = ptradd %0, 1
+          term [%5]
+          ; peel
+          %0: ptr = arg
+          %1: i8 = load %0
+          blackbox %1
+          %3: i8 = 42
+          store %3, %0
+          %5: ptr = ptradd %0, 1
+          term [%5]
         ",
         );
     }
