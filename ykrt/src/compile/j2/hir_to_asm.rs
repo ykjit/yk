@@ -1417,7 +1417,9 @@ fn deopt_vars_compatible<Reg: RegT>(
                 })
     }
 
-    cnd.iter().zip(with.iter()).all(|(x, y)| {
+    // We compare in reverse order, because deopt vars tend to have a common prefix: comparing from
+    // the end makes it more likely that we more quickly find incompatibility.
+    cnd.iter().rev().zip(with.iter().rev()).all(|(x, y)| {
         x.bitw == y.bitw
             && is_compatible(&x.sidetrace_fromvlocs, &y.sidetrace_fromvlocs)
             && is_compatible(&x.deopt_fromvlocs, &y.deopt_fromvlocs)
