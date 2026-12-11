@@ -385,32 +385,30 @@ impl<'a, AB: HirToAsmBackend> HirToAsm<'a, AB> {
             patch_labels,
             bid,
             deopt_frames,
-            deopt_vars,
+            deopt_vars: inter_deopt_vars,
             extra_stack_len,
         } in gbodies
         {
-            let prev = guards
+            let mut prev = guards
                 .last()
                 .map(|g| g.deopt_vars.as_slice())
-                .unwrap_or_default();
-            let deopt_vars = deopt_vars
-                .into_iter()
-                .enumerate()
-                .map(|(i, deopt_var)| {
-                    let prev = prev.get(i);
-                    Ok(DeoptVar {
-                        bitw: deopt_var.bitw,
-                        deopt_fromvlocs: vlocs_builder
-                            .insert(deopt_var.deopt_fromvlocs, prev.map(|x| x.deopt_fromvlocs))?,
-                        deopt_tovlocs: vlocs_builder
-                            .insert(deopt_var.deopt_tovlocs, prev.map(|x| x.deopt_tovlocs))?,
-                        sidetrace_fromvlocs: vlocs_builder.insert(
-                            deopt_var.sidetrace_fromvlocs,
-                            prev.map(|x| x.sidetrace_fromvlocs),
-                        )?,
-                    })
-                })
-                .collect::<Result<Vec<_>, CompilationError>>()?;
+                .unwrap_or_default()
+                .iter();
+            let mut deopt_vars = Vec::with_capacity(inter_deopt_vars.len());
+            for deopt_var in inter_deopt_vars {
+                let prev = prev.next();
+                deopt_vars.push(DeoptVar {
+                    bitw: deopt_var.bitw,
+                    deopt_fromvlocs: vlocs_builder
+                        .insert(deopt_var.deopt_fromvlocs, prev.map(|x| x.deopt_fromvlocs))?,
+                    deopt_tovlocs: vlocs_builder
+                        .insert(deopt_var.deopt_tovlocs, prev.map(|x| x.deopt_tovlocs))?,
+                    sidetrace_fromvlocs: vlocs_builder.insert(
+                        deopt_var.sidetrace_fromvlocs,
+                        prev.map(|x| x.sidetrace_fromvlocs),
+                    )?,
+                });
+            }
 
             guards.push(J2CompiledGuard::new(
                 kind,
