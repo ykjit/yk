@@ -378,42 +378,51 @@ impl<'a, AB: HirToAsmBackend> HirToAsm<'a, AB> {
         // Convert [GuardBody]s into [J2CompiledGuard]s.
         let mut labels_iter = labels_off.into_iter();
         let mut vlocs_builder = TraceVarLocsBuilder::new();
-        let guards = gbodies
-            .into_iter()
-            .map(
-                |GuardBody {
-                     kind,
-                     patch_labels,
-                     bid,
-                     deopt_frames,
-                     deopt_vars,
-                     extra_stack_len,
-                 }| {
-                    let deopt_vars = deopt_vars
-                        .into_iter()
-                        .map(|y| {
-                            Ok(DeoptVar {
-                                bitw: y.bitw,
-                                deopt_fromvlocs: vlocs_builder.insert(y.deopt_fromvlocs)?,
-                                deopt_tovlocs: vlocs_builder.insert(y.deopt_tovlocs)?,
-                                sidetrace_fromvlocs: vlocs_builder.insert(y.sidetrace_fromvlocs)?,
-                            })
-                        })
-                        .collect::<Result<Vec<_>, CompilationError>>()?;
+        let mut guards: TypedVec<CompiledGuardIdx, J2CompiledGuard> =
+            TypedVec::with_capacity(gbodies.len_usize());
+        for GuardBody {
+            kind,
+            patch_labels,
+            bid,
+            deopt_frames,
+            deopt_vars,
+            extra_stack_len,
+        } in gbodies
+        {
+            let prev = guards
+                .last()
+                .map(|g| g.deopt_vars.as_slice())
+                .unwrap_or_default();
+            let deopt_vars = deopt_vars
+                .into_iter()
+                .enumerate()
+                .map(|(i, deopt_var)| {
+                    let prev = prev.get(i);
+                    Ok(DeoptVar {
+                        bitw: deopt_var.bitw,
+                        deopt_fromvlocs: vlocs_builder
+                            .insert(deopt_var.deopt_fromvlocs, prev.map(|x| x.deopt_fromvlocs))?,
+                        deopt_tovlocs: vlocs_builder
+                            .insert(deopt_var.deopt_tovlocs, prev.map(|x| x.deopt_tovlocs))?,
+                        sidetrace_fromvlocs: vlocs_builder.insert(
+                            deopt_var.sidetrace_fromvlocs,
+                            prev.map(|x| x.sidetrace_fromvlocs),
+                        )?,
+                    })
+                })
+                .collect::<Result<Vec<_>, CompilationError>>()?;
 
-                    Ok(J2CompiledGuard::new(
-                        kind,
-                        bid,
-                        deopt_frames,
-                        deopt_vars,
-                        (0..patch_labels.len())
-                            .map(|_| u32::try_from(labels_iter.next().unwrap()).unwrap())
-                            .collect::<SmallVec<[_; 2]>>(),
-                        extra_stack_len,
-                    ))
-                },
-            )
-            .collect::<Result<TypedVec<_, _>, CompilationError>>()?;
+            guards.push(J2CompiledGuard::new(
+                kind,
+                bid,
+                deopt_frames,
+                deopt_vars,
+                (0..patch_labels.len())
+                    .map(|_| u32::try_from(labels_iter.next().unwrap()).unwrap())
+                    .collect::<SmallVec<[_; 2]>>(),
+                extra_stack_len,
+            ));
+        }
 
         if self.log {
             let ds = if let Some(x) = &self.hl.lock().debug_str {
@@ -2179,10 +2188,39 @@ impl<Reg: RegT> TraceVarLocsBuilder<Reg> {
 
     /// Return the [TraceVarLocsIdx] for `vlocs`. Note: this is not a monotonically increasing
     /// number!
-    fn insert(&mut self, vlocs: VarLocs<Reg>) -> Result<TraceVarLocsIdx, CompilationError> {
+    ///
+    /// `last` can optionally be used to give an index for "the last time I inserted [VarLocs] that
+    /// are likely to be the same as these". This is a pure optimisation and can be set to `None`
+    /// (or, indeed, any random index) without affecting correctness (but affecting performance).
+    fn insert(
+        &mut self,
+        vlocs: VarLocs<Reg>,
+        last: Option<TraceVarLocsIdx>,
+    ) -> Result<TraceVarLocsIdx, CompilationError> {
+        // This function is a significant performance bottleneck, so we go out of our way to
+        // optimise common cases.
+
+        // Avoid hashmap lookups on the simple, common, case of empty [VarLocs].
         if vlocs.is_empty() {
-            // Avoid hashmap lookups on the simple, common, case.
             return Ok(TraceVarLocsIdx::from_raw_index(0));
+        }
+
+        // In most cases, the [VarLocs] for guard n are the same as for guard n-1, so we can often
+        // just check the last case and see if it's a direct match. Note: this deliberately treats
+        // [VarLocs] as ordered for speed reasons. If we get a hit, we know it's correct: if we
+        // don't get a hit, it might be for ordering reasons, and we can then rely on the (much
+        // slower) hashmap lookup below to catch that case.
+        if let Some(idx) = last
+            && vlocs.len() == self.store[idx].len()
+            && vlocs
+                .iter()
+                .zip(self.store[idx].iter())
+                .all(|(x, y)| match (x, y) {
+                    (VarLoc::Const(x), VarLoc::Const(y)) => x.bit_eq(y),
+                    _ => x == y,
+                })
+        {
+            return Ok(idx);
         }
 
         // We expect to get a cache hit in the majority of cases, so we deliberately don't do
