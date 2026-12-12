@@ -810,6 +810,11 @@ pub(super) trait InstT: std::fmt::Debug {
     /// [InstIdx]s and performs other, basic, canonicalisation on a per-instruction kind basis.
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, _opt: &mut T);
 
+    /// Is this instruction a potential candidate for common subexpression elimination? Returning
+    /// `false` allows the CSE pass to avoid remembering anything about this instruction (i.e. as
+    /// an optimisation).
+    fn is_cse_candidate(&self) -> bool;
+
     /// For the purposes of common subexpression elimination is `other` equivalent to `self`?
     /// `other` must be canonicalised for this comparison to return true in all cases where
     /// it should.
@@ -943,6 +948,10 @@ impl InstT for Abs {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Abs(Abs {
             tyidx,
@@ -1033,6 +1042,10 @@ impl InstT for Add {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Add(Add {
             tyidx,
@@ -1116,6 +1129,10 @@ impl InstT for And {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::And(And { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -1176,6 +1193,10 @@ impl InstT for Arg {
         IterIidxsIterator::none(b)
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        false
+    }
+
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
         false
     }
@@ -1226,6 +1247,10 @@ impl InstT for AShr {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -1300,6 +1325,10 @@ impl InstT for AtomicLoad {
         self.ptr = opt.equiv_iidx(self.ptr);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        false
+    }
+
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
         false
     }
@@ -1365,6 +1394,10 @@ impl InstT for AtomicStore {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val);
         self.ptr = opt.equiv_iidx(self.ptr);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        false
     }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
@@ -1440,6 +1473,10 @@ impl InstT for BitCast {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::BitCast(BitCast { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -1491,6 +1528,10 @@ pub(super) struct BlackBox {
 impl InstT for BlackBox {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        false
     }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
@@ -1591,6 +1632,10 @@ impl InstT for Call {
         for x in self.args.iter_mut() {
             *x = opt.equiv_iidx(*x);
         }
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        false
     }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
@@ -1709,6 +1754,10 @@ impl InstT for Const {
     }
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, _opt: &mut T) {}
+
+    fn is_cse_candidate(&self) -> bool {
+        false
+    }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Const(Const { kind, .. }) = other
@@ -1876,6 +1925,10 @@ impl InstT for CopySign {
         self.rhs = opt.equiv_iidx(self.rhs);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::CopySign(CopySign { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -1941,6 +1994,10 @@ impl InstT for CtLz {
         self.val = opt.equiv_iidx(self.val)
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::CtLz(CtLz { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -2000,6 +2057,10 @@ impl InstT for CtPop {
         self.val = opt.equiv_iidx(self.val)
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::CtPop(CtPop { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -2057,6 +2118,10 @@ impl InstT for CtTz {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val)
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -2131,6 +2196,10 @@ impl InstT for Fshl {
         self.shift = opt.equiv_iidx(self.shift);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Fshl(Fshl {
             tyidx,
@@ -2193,6 +2262,10 @@ impl InstT for DebugStr {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, _opt: &mut T) {}
 
+    fn is_cse_candidate(&self) -> bool {
+        false
+    }
+
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
         false
     }
@@ -2248,6 +2321,10 @@ impl InstT for DynPtrAdd {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.ptr = opt.equiv_iidx(self.ptr);
         self.num_elems = opt.equiv_iidx(self.num_elems);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -2331,6 +2408,10 @@ impl InstT for ExtractVal {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        false
+    }
+
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
         false
     }
@@ -2382,6 +2463,10 @@ impl InstT for FAbs {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -2452,6 +2537,10 @@ impl InstT for FAdd {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::FAdd(FAdd { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -2520,6 +2609,10 @@ impl InstT for FCmp {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -2636,6 +2729,10 @@ impl InstT for FDiv {
         self.rhs = opt.equiv_iidx(self.rhs);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::FDiv(FDiv { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -2707,6 +2804,10 @@ impl InstT for Floor {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Floor(Floor { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -2775,6 +2876,10 @@ impl InstT for FMul {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::FMul(FMul { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -2839,6 +2944,10 @@ impl InstT for FNeg {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -2909,6 +3018,10 @@ impl InstT for FPClass {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::FPClass(FPClass { tyidx, val, test }) = other
             && self.tyidx == *tyidx
@@ -2971,6 +3084,10 @@ impl InstT for FSub {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -3046,6 +3163,10 @@ impl InstT for FPExt {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::FPExt(FPExt { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -3111,6 +3232,10 @@ impl InstT for FPToSI {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::FPToSI(FPToSI { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -3158,6 +3283,10 @@ impl InstT for FrameAddress {
     fn assert_well_formed(&self, _m: &dyn ModLikeT, _b: &dyn BlockLikeT, _iidx: InstIdx) {}
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, _opt: &mut T) {}
+
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         // Since we only implement `llvm.frameaddress(0)`, every instance of `frameaddress` in a
@@ -3210,6 +3339,10 @@ impl InstT for Freeze {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -3280,6 +3413,10 @@ impl InstT for Guard {
             *x = opt.equiv_iidx(*x);
         }
         opt.gextra_mut(self.geidx).deopt_vars = deopt_vars;
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        false
     }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
@@ -3409,6 +3546,10 @@ impl InstT for ICmp {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::ICmp(ICmp {
             pred,
@@ -3527,6 +3668,10 @@ impl InstT for SAddOverflow {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::SAddOverflow(SAddOverflow { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -3599,6 +3744,10 @@ impl InstT for UAddOverflow {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::UAddOverflow(UAddOverflow { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -3665,6 +3814,10 @@ impl InstT for USubOverflow {
         self.rhs = opt.equiv_iidx(self.rhs);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::USubOverflow(USubOverflow { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -3729,6 +3882,10 @@ impl InstT for SSubOverflow {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -3802,6 +3959,10 @@ impl InstT for IntToPtr {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::IntToPtr(IntToPtr { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -3859,6 +4020,10 @@ impl InstT for Load {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.ptr = opt.equiv_iidx(self.ptr);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        false
     }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
@@ -3924,6 +4089,10 @@ impl InstT for LShr {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -4003,6 +4172,10 @@ impl InstT for MemCpy {
         self.dst = opt.equiv_iidx(self.dst);
         self.src = opt.equiv_iidx(self.src);
         self.len = opt.equiv_iidx(self.len);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        false
     }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
@@ -4087,6 +4260,10 @@ impl InstT for MemSet {
         self.len = opt.equiv_iidx(self.len);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        false
+    }
+
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
         false
     }
@@ -4165,6 +4342,10 @@ impl InstT for Mul {
         {
             std::mem::swap(&mut self.lhs, &mut self.rhs);
         }
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -4251,6 +4432,10 @@ impl InstT for Or {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Or(Or {
             tyidx,
@@ -4321,6 +4506,10 @@ impl InstT for PtrAdd {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.ptr = opt.equiv_iidx(self.ptr);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -4397,6 +4586,10 @@ impl InstT for PtrToInt {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::PtrToInt(PtrToInt { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -4459,6 +4652,10 @@ impl InstT for SDiv {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -4539,6 +4736,10 @@ impl InstT for Select {
         self.cond = opt.equiv_iidx(self.cond);
         self.truev = opt.equiv_iidx(self.truev);
         self.falsev = opt.equiv_iidx(self.falsev);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -4625,6 +4826,10 @@ impl InstT for SExt {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::SExt(SExt { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -4688,6 +4893,10 @@ impl InstT for Shl {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -4769,6 +4978,10 @@ impl InstT for SIToFP {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::SIToFP(SIToFP { tyidx, val }) = other
             && self.tyidx == *tyidx
@@ -4836,6 +5049,10 @@ impl InstT for SMax {
         {
             std::mem::swap(&mut self.lhs, &mut self.rhs);
         }
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -4913,6 +5130,10 @@ impl InstT for SMin {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::SMin(SMin { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -4987,6 +5208,10 @@ impl InstT for SMulOverflow {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::SMulOverflow(SMulOverflow { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -5056,6 +5281,10 @@ impl InstT for SRem {
         self.rhs = opt.equiv_iidx(self.rhs);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::SRem(SRem { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -5121,6 +5350,10 @@ impl InstT for Store {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val);
         self.ptr = opt.equiv_iidx(self.ptr);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        false
     }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
@@ -5191,6 +5424,10 @@ impl InstT for Sub {
         self.rhs = opt.equiv_iidx(self.rhs);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Sub(Sub {
             tyidx,
@@ -5258,6 +5495,10 @@ impl InstT for Term {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        false
+    }
+
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, _other: &Inst) -> bool {
         false
     }
@@ -5308,6 +5549,10 @@ impl InstT for ThreadLocal {
     fn assert_well_formed(&self, _m: &dyn ModLikeT, _b: &dyn BlockLikeT, _iidx: InstIdx) {}
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, _opt: &mut T) {}
+
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
 
     fn cse_eq(&self, _opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::ThreadLocal(ThreadLocal(x)) = other
@@ -5382,6 +5627,10 @@ impl InstT for Trunc {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Trunc(Trunc {
             tyidx,
@@ -5451,6 +5700,10 @@ impl InstT for UDiv {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -5531,6 +5784,10 @@ impl InstT for UIToFP {
         self.val = opt.equiv_iidx(self.val);
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::UIToFP(UIToFP { tyidx, val, nneg }) = other
             && self.tyidx == *tyidx
@@ -5599,6 +5856,10 @@ impl InstT for UMax {
         {
             std::mem::swap(&mut self.lhs, &mut self.rhs);
         }
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -5676,6 +5937,10 @@ impl InstT for UMin {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::UMin(UMin { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -5749,6 +6014,10 @@ impl InstT for UMulOverflow {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::UMulOverflow(UMulOverflow { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -5816,6 +6085,10 @@ impl InstT for URem {
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.lhs = opt.equiv_iidx(self.lhs);
         self.rhs = opt.equiv_iidx(self.rhs);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
@@ -5893,6 +6166,10 @@ impl InstT for Xor {
         }
     }
 
+    fn is_cse_candidate(&self) -> bool {
+        true
+    }
+
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {
         if let Inst::Xor(Xor { tyidx, lhs, rhs }) = other
             && self.tyidx == *tyidx
@@ -5967,6 +6244,10 @@ impl InstT for ZExt {
 
     fn canonicalise<T: BlockLikeT + EquivIIdxT + ModLikeT>(&mut self, opt: &mut T) {
         self.val = opt.equiv_iidx(self.val);
+    }
+
+    fn is_cse_candidate(&self) -> bool {
+        true
     }
 
     fn cse_eq(&self, opt: &dyn EquivIIdxT, other: &Inst) -> bool {

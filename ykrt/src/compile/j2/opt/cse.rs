@@ -1,94 +1,85 @@
 //! Common subexpression elimination.
 //!
-//! ## Efficiency
+//! CSE is simple but if implemented naively it has O(n^2) costs. To reduce the cost, we make use
+//! of the fact that most instructions' values are used by few other instructions. Consider this:
 //!
-//! CSE is simple but if implemented naively it has O(n^2) costs. We use two tricks to reduce the
-//! cost.
+//! ```text
+//! %5: i8 = add %3, %4
+//! %6: i1 = icmp eq %2, %3
+//! guard true, %6, [...]
+//! %8: i8 = add %2, %4
+//! ```
 //!
-//! First, we take a lesson from LuaJIT and maintain a linked list of instruction kinds: if we're
-//! checking CSE for, say [PtrAdd]s, that means we only check `PtrAdd`s (and not, say, [And] etc).
+//! We would, as each instruction is committed, build up a map of `definition: {used_by}` (where
+//! `@x` means "after x is committed"):
 //!
-//! Second, we can use an instruction's operand indices to work out if we've gone implausibly
-//! far back. For example, if we're checking `add %102, %105` for CSE, there is no chance of a
-//! match at an [InstIdx] below 102 and we can stop checking.
+//! ```text
+//! @5: {%3: {%5}, %4: {%5}}
+//! @6: {%2: {%6}, %3: {%5, %6}, %4: {%5}}
+//! @7: {%2: {%5, %6}, %4: {%5}}
+//! ```
 //!
-//! This allows one to iterate backwards over a trace starting at instruction X and efficiently
-//! view all previous instructions of the same kind as X, typically bailing out early if there is
-//! no match.
+//! Notice that the guard caused `%2` and `%3` to be merged.
+//!
+//! When we come to process `%8` we then look at the used_by sets of each of its operands, select
+//! the shortest (`%4: {%5}`), and then call `InstT::cse_eq` on each member. [Conceptually this is
+//! equivalent to calculating the intersection of `%2` and `%4`. Since the sets involved are
+//! generally small, we can get away without this calculation.]
+//!
+//! The minor fly in the ointment for this approach is that some instructions (specifically
+//! `FrameAddress` and `ThreadLocal`) have no users so we can't use the approach above. Instead, we
+//! just have to remember each of their locations and do a linear scan.
 
 use crate::compile::j2::{
     effects::Effects,
-    hir::{Block, Inst, InstDiscriminants, InstIdx, InstT},
+    hir::{Block, Inst, InstIdx, InstT},
     opt::{
         BlockLikeT, EquivIIdxT,
         fullopt::{CommitInstOpt, OptOutcome, PassOpt, PassT},
     },
 };
 use index_type::{IndexType, vec::TypedVec};
-use strum::EnumCount;
+use smallvec::SmallVec;
+use std::mem;
 
-/// Common supexpression elimination.
-///
-/// Internally this uses a linked list for each [Inst] encoded in `heads` and `predecessors`.
+/// Common subexpression elimination.
 pub(super) struct CSE {
-    /// The head of the linked list with one entry for each [Inst] discriminant. This points to the
-    /// most recent entry in [Self::predecessors]. `InstIDX::MAX_INDEX` is used to represent "no
-    /// previous entry".
-    heads: [InstIdx; Inst::COUNT],
-    /// The linked list with one entry for each instruction in a trace. `InstIDX::MAX_INDEX` is
-    /// used to represent "no previous entry".
-    predecessors: Vec<InstIdx>,
+    /// A map from an instruction to the users of that instruction's value. The [SmallVec]
+    /// represents a set, though we do not promise to store it a canonical form: users need to
+    /// consider the merits of deduplication carefully. Note: we only record instructions for which
+    /// [InstT::is_cse_candidate] returned true.
+    users_map: TypedVec<InstIdx, SmallVec<[InstIdx; 2]>>,
+    /// A linear list of instructions which have no operands (e.g. `FrameAddress`). Note: we only
+    /// record instructions for which [InstT::is_cse_candidate] returned true.
+    no_ops: Vec<InstIdx>,
 }
 
 impl CSE {
-    /// Create an empty CSE object. As new instructions are committed to the eventual [Module],
-    /// they must also be `push`ed here so that CSE can be in-sync with the [Module].
     pub(super) fn new() -> Self {
-        // Because we use `HEAD_UINT::MAX` as our "we haven't seen anything here yet" value, we
-        // have to make sure we won't overlap with a genuine value.
-        const {
-            assert!(InstIdx::MAX_RAW_INDEX > Inst::COUNT);
-        }
         Self {
-            heads: [InstIdx::MAX_INDEX; Inst::COUNT],
-            predecessors: Vec::new(),
+            users_map: TypedVec::new(),
+            no_ops: Vec::new(),
         }
     }
 }
 
 impl PassT for CSE {
     fn feed(&mut self, opt: &mut PassOpt, inst: Inst) -> OptOutcome {
-        if inst.read_write_effects().interferes(Effects::all()) || matches!(inst, Inst::Const(_)) {
+        if !inst.is_cse_candidate() {
             return OptOutcome::Rewritten(inst);
         }
 
-        #[cfg(test)]
-        {
-            if let Inst::BlackBox(_) = inst {
-                return OptOutcome::Rewritten(inst);
-            }
-        }
+        assert!(!inst.read_write_effects().interferes(Effects::all()));
 
-        // Work out what the maximum iidx this instruction refers to: we know there's no point
-        // going further back than that.
-        let max_ref = inst
+        let cnds = inst
             .iter_iidxs(opt)
-            .max()
-            .unwrap_or(InstIdx::from_raw_index(0));
-        let mut cur = self.heads[InstDiscriminants::from(&inst) as usize];
-        while cur != InstIdx::MAX_INDEX && cur >= max_ref {
-            // We deliberately match against `cur` rather than `equiv_iidx(cur)`, because this can
-            // help us identify other equivalences.
-            let equiv = opt.equiv_iidx(cur);
-            if opt.inst(cur).cse_eq(opt, &inst) {
-                return OptOutcome::Equiv(equiv);
+            .map(|x| self.users_map[x].as_slice())
+            .min_by_key(|users| users.len())
+            .unwrap_or(&self.no_ops);
+        for &cnd in cnds.iter().rev() {
+            if opt.inst(cnd).cse_eq(opt, &inst) {
+                return OptOutcome::Equiv(opt.equiv_iidx(cnd));
             }
-            // If `cur` is equivalent to an instruction before `max_ref`, we need to explicitly
-            // check it (the overall `while` loop will terminate before reaching it).
-            if equiv < max_ref && opt.inst(equiv).cse_eq(opt, &inst) {
-                return OptOutcome::Equiv(equiv);
-            }
-            cur = self.predecessors[(cur).to_raw_index()];
         }
         OptOutcome::Rewritten(inst)
     }
@@ -98,14 +89,49 @@ impl PassT for CSE {
     }
 
     fn inst_committed(&mut self, opt: &CommitInstOpt, iidx: InstIdx) {
+        self.users_map.push(SmallVec::new());
         let inst = opt.inst(iidx);
-        let dim_off = InstDiscriminants::from(inst) as usize;
-        let prev = self.heads[dim_off];
-        self.predecessors.push(prev);
-        self.heads[dim_off] = InstIdx::from_raw_index(self.predecessors.len() - 1);
+        if !inst.is_cse_candidate() {
+            return;
+        }
+        // Rather than hardcode which instruction kinds have no operands, we can do this
+        // dynamically. Note: this doesn't match undesirable things like `call f()` because that's
+        // been weeded out by the `!inst.is_cse_candidate()` above.
+        let mut ops = inst.iter_iidxs(opt).peekable();
+        if ops.peek().is_some() {
+            for op in ops {
+                let users = &mut self.users_map[opt.equiv_iidx(op)];
+                // Perform crude, but very effective, deduplication (it misses perhaps 1 in 10,000
+                // candidates) without suffering from the quadratic runtime of `if
+                // users.contains(...)`.
+                if users.last() != Some(&iidx) {
+                    users.push(iidx);
+                }
+            }
+        } else {
+            self.no_ops.push(iidx);
+        }
     }
 
-    fn equiv_committed(&mut self, _equiv1: InstIdx, _equiv2: InstIdx) {}
+    fn equiv_committed(&mut self, old: InstIdx, new: InstIdx) {
+        if !self.users_map[old].is_empty() {
+            let mut old_users = mem::take(&mut self.users_map[old]);
+            let new_users = &mut self.users_map[new];
+            if old_users.len() > new_users.len() {
+                mem::swap(&mut old_users, new_users);
+            }
+            // Spot obvious common suffixes between the two sets. This does miss some potential
+            // duplicates, but it is fast.
+            let common = new_users
+                .iter()
+                .rev()
+                .zip(old_users.iter().rev())
+                .take_while(|(x, y)| x == y)
+                .count();
+            new_users.truncate(new_users.len() - common);
+            new_users.extend(old_users);
+        }
+    }
 
     fn prepare_for_peel(
         &mut self,
@@ -113,11 +139,10 @@ impl PassT for CSE {
         _entry: &Block,
         _map: &TypedVec<InstIdx, InstIdx>,
     ) {
-        self.heads = [InstIdx::MAX_INDEX; Inst::COUNT];
-        self.predecessors.clear();
-        for _ in 0..opt.insts_len() {
-            self.predecessors.push(InstIdx::MAX);
-        }
+        self.users_map.clear();
+        self.users_map
+            .resize(InstIdx::from_raw_index(opt.insts_len()), SmallVec::new());
+        self.no_ops.clear();
     }
 }
 
@@ -143,7 +168,7 @@ mod test {
                 }
             },
             |opt, iidx| cse.borrow_mut().inst_committed(opt, iidx),
-            |_, _| (),
+            |equiv1, equiv2| cse.borrow_mut().equiv_committed(equiv1, equiv2),
             ptn,
         );
     }
@@ -244,10 +269,10 @@ mod test {
             "
           %0: i8 = arg [reg]
           %1: i8 = arg [reg]
-          %2: i8 = add %0, %0
+          %2: i8 = add %1, %1
           %3: i1 = icmp eq %0, %1
           guard true, %3, []
-          %5: i8 = add %1, %1
+          %5: i8 = add %0, %0
           blackbox %2
           blackbox %5
           term [%0, %1]
@@ -255,13 +280,37 @@ mod test {
             "
           %0: i8 = arg
           %1: i8 = arg
-          %2: i8 = add %0, %0
+          %2: i8 = add %1, %1
           %3: i1 = icmp eq %0, %1
           guard true, %3, []
           blackbox %2
           blackbox %2
           term [%0, %0]
           ...
+        ",
+        );
+
+        // Test that guards establishing facts after an instruction still identify CSE.
+        test_cse(
+            "
+          %0: i8 = arg [reg]
+          %1: i8 = arg [reg]
+          %2: i8 = add %0, %1
+          %3: i8 = 7
+          %4: i1 = icmp eq %1, %3
+          guard true, %4, []
+          %6: i8 = add %0, %3
+          blackbox %6
+        ",
+            "
+          %0: i8 = arg
+          %1: i8 = arg
+          %2: i8 = add %0, %1
+          %3: i8 = 7
+          %4: i1 = icmp eq %1, %3
+          %5: i1 = 1
+          guard true, %4, []
+          blackbox %2
         ",
         );
 
@@ -386,20 +435,16 @@ mod test {
         // call
         test_cse(
             "
-          extern abort()
+          extern f() memory(none)
 
-          %0: i8 = arg [reg]
-          %1: i8 = arg [reg]
-          %2: ptr = @abort
-          call abort %2()
-          call abort %2()
+          %0: ptr = arg [reg]
+          call f %0()
+          call f %0()
         ",
             "
-          %0: i8 = arg
-          %1: i8 = arg
-          %2: ptr = ...
-          call %2()
-          call %2()
+          %0: ptr = arg
+          call %0()
+          call %0()
         ",
         );
 
