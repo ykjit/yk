@@ -144,8 +144,9 @@ impl Asm {
         self.labels[lidx] = Some(self.buf_end_off);
     }
 
-    pub(super) fn align(&mut self, align: u32) {
-        self.buf_end_off = (self.buf_end_off / align) * align;
+    /// Add padding so that `len` bytes can be stored at alignment `align`.
+    pub(super) fn align(&mut self, align: u32, len: u32) {
+        self.buf_end_off -= self.buf_end_off.strict_sub(len) % align;
     }
 
     /// Push an icedx64 [Op].

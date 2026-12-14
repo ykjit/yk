@@ -1890,7 +1890,7 @@ impl HirToAsmBackend for X64HirToAsm<'_> {
         // aligned, and we know -- because each jump target is 8 bytes -- that the block will end
         // aligned to 8 bytes.
         for (patch, deopt) in self.guard_targets.drain(..) {
-            self.asm.align(8);
+            self.asm.align(8, 8);
             self.asm.push_reloc(
                 IcedInst::with_declare_qword(&[0]),
                 RelocKind::AbsoluteWithLabel(deopt),
@@ -1901,8 +1901,7 @@ impl HirToAsmBackend for X64HirToAsm<'_> {
         // Push the data section as its own block. This rests on the assumption that the start of
         // each block is aligned.
         for (data, (align, lidx)) in self.data_sec.into_iter() {
-            let align = align - (u32::try_from(data.len()).unwrap() % align);
-            self.asm.align(align);
+            self.asm.align(align, u32::try_from(data.len()).unwrap());
             self.asm.push_inst(IcedInst::with_declare_byte(&data));
             self.asm.attach_label(lidx);
         }
@@ -7083,6 +7082,17 @@ mod test {
             }
             assert_eq!(X64HirToAsm::tmp_reg_from_vlocs(&vlocs), *reg);
         }
+    }
+
+    #[test]
+    fn alignment() {
+        let m = str_to_mod("term []");
+        let mut be = X64HirToAsm::new(&m, CodeBufInProgress::new_testing(), false);
+        be.asm.attach_label(be.entry_label);
+        let data = be.push_data(16, &(-0.0f64).to_le_bytes());
+        let (exe, _, offsets) = be.build_exe(&[data]).unwrap();
+        let addr = exe.as_slice().as_ptr().addr() + offsets[0];
+        assert_eq!(addr % 16, 0);
     }
 
     // Individual instructions.
