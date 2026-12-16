@@ -29,6 +29,7 @@ use crate::compile::{
 use iced_x86::{Encoder, Formatter, Instruction as Op, NasmFormatter};
 use index_type::{IndexType, typed_vec, vec::TypedVec};
 use std::{arch::x86_64::__cpuid, slice};
+use yep_cache_line_size::{CacheLevel, CacheType, get_cache_line_size};
 
 pub(super) struct Asm {
     buf: CodeBufInProgress,
@@ -256,15 +257,34 @@ impl Asm {
     ) -> Result<(ExeCodeBuf, Option<String>, Vec<usize>), CompilationError> {
         let base = self.buf.as_ptr().addr();
         let bufs = unsafe { slice::from_raw_parts_mut(self.buf.as_ptr(), self.buf.len()) };
+
+        // Both Intel and AMD have a (surprising to me) simple i-cache policy: each page 0..n is divided
+        // into cache lines we'll label 0..m; the i-cache stores n entries where i-cache[n] ∈
+        // pages[...][n]. In other words, if we align multiple small tight loops to the end of a
+        // page, at most one of them can be in the i-cache!
+        //
+        // To avoid hitting this, we move traces forward a (safe!) random number of bytes (still
+        // aligning the end) so that small tight loops in particular are more likely to stay in the
+        // i-cache.
+        //
+        // If and when CPUs use a more sophisticated i-cache policy, this should still be safe, but
+        // it might be partially or wholly unnecessary.
+        let icache_line_size = get_cache_line_size(CacheLevel::L1, CacheType::Instruction).unwrap();
+        let start = usize::try_from(self.buf_end_off).unwrap();
+        let slack = start % page_size::get();
+        let shift = rand::random_range(0..=slack / icache_line_size) * icache_line_size;
+        let used = start - shift..bufs.len() - shift;
+        bufs.copy_within(start.., used.start);
+
         for (off, inst_len, reloc) in self.relocs {
-            let off = usize::try_from(off).unwrap();
+            let off = usize::try_from(off).unwrap() - shift;
             let inst_len = usize::from(inst_len);
             let next_ip = unsafe { self.buf.as_ptr().byte_add(off + inst_len) }.addr();
             // We now have a not-very-nice hack where we examine the instruction to see
             // which part of it we write the relocation to.
             match reloc {
                 RelocKind::AbsoluteWithLabel(lidx) => {
-                    let addr = base + usize::try_from(self.labels[lidx].unwrap()).unwrap();
+                    let addr = base + usize::try_from(self.labels[lidx].unwrap()).unwrap() - shift;
                     bufs[off..off + 8].copy_from_slice(&addr.to_le_bytes());
                 }
                 RelocKind::NearWithAddr(_) | RelocKind::NearWithLabel(_) => {
@@ -293,7 +313,7 @@ impl Asm {
                     let addr = match reloc {
                         RelocKind::NearWithAddr(addr) => addr,
                         RelocKind::NearWithLabel(lidx) => {
-                            base + usize::try_from(self.labels[lidx].unwrap()).unwrap()
+                            base + usize::try_from(self.labels[lidx].unwrap()).unwrap() - shift
                         }
                         _ => unreachable!(),
                     };
@@ -308,9 +328,8 @@ impl Asm {
             }
         }
 
-        let entry_off = usize::try_from(self.labels[entry_label].unwrap()).unwrap();
+        let entry_off = usize::try_from(self.labels[entry_label].unwrap()).unwrap() - shift;
         let entry_addr = unsafe { self.buf.as_ptr().byte_add(entry_off) };
-        let used = self.buf.len() - usize::try_from(self.buf_end_off).unwrap();
         let exe = unsafe { self.buf.into_execodebuf(used, entry_addr) };
         let log = if let Some(mut log) = self.log.take() {
             log.reverse();
