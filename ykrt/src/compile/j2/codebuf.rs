@@ -11,7 +11,7 @@ use libc::{__errno_location, PROT_EXEC, PROT_READ, PROT_WRITE, mprotect, munmap}
 #[cfg(test)]
 use libc::{MAP_ANON, MAP_FAILED, MAP_PRIVATE, mmap};
 use parking_lot::Mutex;
-use std::ffi::c_void;
+use std::{ffi::c_void, ops::Range};
 
 /// A code buffer that does backing memory allocated but no actual code stored in it.
 #[derive(Debug)]
@@ -61,11 +61,11 @@ impl CodeBufInProgress {
         self.len
     }
 
-    /// Copy `other_len` bytes from `other` into `self` and produce an [ExeCodeBuf].
-    pub unsafe fn into_execodebuf(mut self, used: usize, entry: *mut u8) -> ExeCodeBuf {
+    /// Turn this buffer into an executable code buffer.
+    pub unsafe fn into_execodebuf(mut self, used: Range<usize>, entry: *mut u8) -> ExeCodeBuf {
         // If there's more than a page's worth of unused space in the buffer, return it to the OS,
         // and update `self.buf` and `self.len` appropriately.
-        let unused = self.len - used.next_multiple_of(page_size::get());
+        let unused = used.start - used.start % page_size::get();
         if unused > 0 {
             let rtn = unsafe { munmap(self.buf as *mut c_void, unused) };
             if rtn != 0 {
@@ -82,8 +82,8 @@ impl CodeBufInProgress {
 
         ExeCodeBuf {
             buf: SyncSafePtr(self.buf),
-            start_off: self.len - used,
-            len: self.len,
+            start_off: used.start - unused,
+            end_off: used.end - unused,
             entry: SyncSafePtr(entry),
             patch_lock: Mutex::new(()),
         }
@@ -97,8 +97,8 @@ pub(super) struct ExeCodeBuf {
     buf: SyncSafePtr<*mut u8>,
     /// The offset of the start of the used part of [Self::buf].
     start_off: usize,
-    /// How many bytes have we allocated to [Self::buf]?
-    len: usize,
+    /// The offset of the end of the last executable byte in [Self::buf].
+    end_off: usize,
     /// A pointer to the executable entry point in this buffer.
     entry: SyncSafePtr<*mut u8>,
     /// This lock is used during patching: it is a simple way of ensuring that we don't race with
@@ -119,7 +119,7 @@ impl ExeCodeBuf {
         unsafe {
             std::slice::from_raw_parts(
                 self.buf.0.byte_add(self.start_off),
-                self.len - self.start_off,
+                self.end_off - self.start_off,
             )
         }
     }
