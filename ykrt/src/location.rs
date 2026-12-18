@@ -350,19 +350,13 @@ impl SeenHotLocations {
     /// loop" and "an inner loop has been unrolled".
     pub(super) fn push_and_check_any_loop_closed(&mut self, hl: Arc<Mutex<HotLocation>>) -> bool {
         let seen = self.seen.iter().any(|x| Arc::ptr_eq(x, &hl));
-        self.seen.push(hl);
+        if !seen {
+            // The caller might see the same location multiple times but not want the loop to be
+            // considered closed (e.g. `DontTrace` locations). There's no point adding a given
+            // location more than once.
+            self.seen.push(hl);
+        }
         seen
-    }
-
-    /// Return true if [Self] forms a "pure" loop: that is, that the first and last [HotLocation]s
-    /// are equivalent.
-    ///
-    /// # Panics
-    ///
-    /// If there are not at least two [HotLocation]s in `Self`.
-    pub(super) fn is_loop(&self) -> bool {
-        assert!(self.seen.len() > 1);
-        Arc::ptr_eq(self.seen.first().unwrap(), self.seen.last().unwrap())
     }
 }
 

@@ -943,14 +943,12 @@ impl MT {
                 let mut lk = hl.lock();
                 if seen_hls.push_and_check_any_loop_closed(Arc::clone(&hl)) {
                     // We have traced this location more than once...
-                    if seen_hls.is_loop() {
+                    if Arc::ptr_eq(&hl, tracing_hl) {
                         // ...and the entire trace is a single loop.
                         lk.kind = HotLocationKind::Compiling(*tracing_trid);
                         return TransitionControlPoint::StopLoopTracing(*tracing_trid);
                     } else {
                         // ...and we have unrolled an inner loop.
-
-                        assert!(!Arc::ptr_eq(&hl, tracing_hl));
                         match &lk.kind {
                             HotLocationKind::Compiled(_)
                             | HotLocationKind::Compiling(_)
